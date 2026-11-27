@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Remapping Badges NFC</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 16px; max-width: 480px; margin: auto; background: #f2f4f8; color: #222; }
+    button { width: 100%; padding: 14px; font-size: 16px; margin: 8px 0; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .btn-scan { background: #2563eb; color: #fff; }
+    .btn-save { background: #16a34a; color: #fff; }
+    .btn-export { background: #0f172a; color: #fff; }
+    .btn-del { background: transparent; color: #dc2626; width: auto; padding: 4px 8px; margin: 0; font-size: 14px; }
+    input { width: 100%; padding: 14px; font-size: 18px; margin: 8px 0; box-sizing: border-box; border-radius: 8px; border: 2px solid #2563eb; }
+    .card { background: #fff; padding: 16px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-top: 12px; }
+    .uid { font-family: monospace; background: #e2e8f0; padding: 3px 6px; border-radius: 4px; }
+    ul { list-style: none; padding: 0; margin: 10px 0 0; max-height: 260px; overflow-y: auto; }
+    li { padding: 8px 0; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+    .row-export { display: flex; gap: 8px; }
+  </style>
+</head>
+<body>
+
+  <button class="btn-scan" id="scanBtn">📡 Démarrer le scan NFC</button>
+  <p id="status" style="font-weight: 600; color: #475569;">En attente d'activation...</p>
+
+  <form class="card" id="formCard" style="display:none;">
+    <div>Badge détecté : <span class="uid" id="tagId"></span></div>
+    <input type="text" id="personName" placeholder="Nom Prénom" autocomplete="off" required>
+    <button type="submit" class="btn-save">Valider (ou touche Entrée)</button>
+  </form>
+
+  <div class="card">
+    <strong>Base enregistrée : <span id="count">0</span> badge(s)</strong>
+    <div class="row-export">
+      <button class="btn-export" id="exportCsv">📥 Export CSV</button>
+      <button class="btn-export" id="exportJson">📥 Export JSON</button>
+    </div>
+    <ul id="list"></ul>
+  </div>
+
+  <script>
+    let db = JSON.parse(localStorage.getItem('nfc_remap') || '{}');
+    let currentUid = null;
+
+    const statusEl = document.getElementById('status');
+    const formCard = document.getElementById('formCard');
+    const tagIdEl = document.getElementById('tagId');
+    const nameInput = document.getElementById('personName');
+
+    function render() {
+      const entries = Object.entries(db).reverse();
+      document.getElementById('count').textContent = entries.length;
+      document.getElementById('list').innerHTML = entries.map(([uid, name]) => `
+        <li>
+          <div><strong>${name}</strong><br><span class="uid">${uid}</span></div>
+          <button type="button" class="btn-del" onclick="removeEntry('${uid}')">✕</button>
+        </li>
+      `).join('');
+    }
+
+    window.removeEntry = (uid) => {
+      delete db[uid];
+      localStorage.setItem('nfc_remap', JSON.stringify(db));
+      render();
+    };
+
+    document.getElementById('scanBtn').addEventListener('click', async () => {
+      if (!('NDEFReader' in window)) {
+        statusEl.textContent = "❌ Web NFC indisponible (utilisez Chrome sur Android en HTTPS).";
+        return;
+      }
+      try {
+        const ndef = new NDEFReader();
+        await ndef.scan();
+        statusEl.textContent = "✅ Lecteur actif — approchez un badge...";
+
+        ndef.onreading = ({ serialNumber }) => {
+          currentUid = serialNumber.toUpperCase();
+          tagIdEl.textContent = currentUid;
+          formCard.style.display = 'block';
+          nameInput.value = db[currentUid] || '';
+          nameInput.focus();
+          if (navigator.vibrate) navigator.vibrate(80);
+          statusEl.textContent = db[currentUid]
+            ? `⚠️ Badge déjà attribué à ${db[currentUid]}`
+            : "✍️ Saisissez le nom puis validez :";
+        };
+      } catch (err) {
+        statusEl.textContent = "❌ Erreur NFC : " + err.message;
+      }
+    });
+
+    formCard.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = nameInput.value.trim();
+      if (!currentUid || !name) return;
+      db[currentUid] = name;
+      localStorage.setItem('nfc_remap', JSON.stringify(db));
+      render();
+      formCard.style.display = 'none';
+      statusEl.textContent = `✅ ${name} enregistré. Approchez le badge suivant...`;
+      currentUid = null;
+    });
+
+    function downloadFile(content, filename, type) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([content], { type }));
+      a.download = filename;
+      a.click();
+    }
+
+    document.getElementById('exportCsv').addEventListener('click', () => {
+      const lines = ["UID;Nom_Prenom", ...Object.entries(db).map(([uid, name]) => `${uid};"${name.replace(/"/g, '""')}"`)];
+      downloadFile("\uFEFF" + lines.join("\n"), "mapping_nfc.csv", "text/csv;charset=utf-8;");
+    });
+
+    document.getElementById('exportJson').addEventListener('click', () => {
+      downloadFile(JSON.stringify(db, null, 2), "mapping_nfc.json", "application/json");
+    });
+
+    render();
+  </script>
+</body>
+</html>
